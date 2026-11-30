@@ -16,7 +16,11 @@
         "saturatedFats": { "type": "number" },
         "transFats": { "type": "number" },
         "fiber": { "type": "number" },
-        "sodium": { "type": "number" }
+        "sodium": { "type": "number" },
+        "costPerKg": { "type": "number" },
+        "solidsPercent": { "type": "number" },
+        "pacFactor": { "type": "number" },
+        "podFactor": { "type": "number" }
       },
       "required": ["name", "category", "energy", "carbs", "proteins", "totalFats", "sodium"]
     },
@@ -68,6 +72,9 @@
         "dossierProblem": { "type": "string" },
         "dossierSolution": { "type": "string" },
         "dossierConclusion": { "type": "string" },
+        "iterationReason": { "type": "string" },
+        "iterationReasonNote": { "type": "string" },
+        "sensoryAnalysis": { "type": "object" },
         "references": {
           "type": "array",
           "items": {

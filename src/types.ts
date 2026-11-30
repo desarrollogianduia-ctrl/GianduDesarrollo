@@ -51,6 +51,10 @@ export interface Ingredient extends NutrientValues {
   trialBatch?: string;
   trialExpiration?: string;
   confidenceNote?: string;
+  costPerKg?: number; // Costo por kilogramo en moneda local
+  solidsPercent?: number; // % de sólidos totales (0-100)
+  pacFactor?: number; // Poder Anticongelante relativo a sacarosa (1.00)
+  podFactor?: number; // Poder Edulcorante relativo a sacarosa (1.00)
 }
 
 export interface RecipeIngredient {
@@ -205,12 +209,25 @@ export interface MeetingTopic {
   createdAt: number;
 }
 
+export type SensoryVerdict = 'aprobado' | 'ajustar' | 'rechazado';
+
 export interface SensoryAnalysis {
   temperature?: string;
   texture?: string;
   flavor?: string;
   hardness?: string;
   decoration?: string;
+  temperatureScore?: number; // 1-5
+  textureScore?: number; // 1-5
+  flavorScore?: number; // 1-5
+  hardnessScore?: number; // 1-5
+  decorationScore?: number; // 1-5
+  overallScore?: number; // 1-5
+  sensoryStatus?: SensoryVerdict;
+  brix?: number;
+  ph?: number;
+  overrunPercent?: number;
+  shelfLifeDays?: number;
 }
 
 export type DevelopmentCategoryType =
@@ -228,6 +245,15 @@ export interface DevelopmentReference {
   url: string;
   createdAt: number;
 }
+
+export type IterationReason =
+  | 'ajuste_sabor'
+  | 'textura_estructura'
+  | 'cambio_insumo'
+  | 'optimizacion_costo'
+  | 'proceso_planta'
+  | 'vida_util'
+  | 'otro';
 
 export interface DevelopmentProject {
   id: string;
@@ -268,6 +294,8 @@ export interface DevelopmentProject {
   dossierProblem?: string;
   dossierSolution?: string;
   dossierConclusion?: string;
+  iterationReason?: IterationReason;
+  iterationReasonNote?: string;
 }
 
 export type EventType = 'reunion' | 'tarea' | 'hito' | 'otro';

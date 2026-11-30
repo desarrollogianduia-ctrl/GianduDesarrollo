@@ -94,6 +94,9 @@ import {
   WifiOff,
   Link2,
   ExternalLink,
+  GitCompare,
+  DollarSign,
+  ShieldCheck,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { onAuthStateChanged, User, signOut } from "firebase/auth";
@@ -107,10 +110,19 @@ import { CalendarView } from "./components/CalendarView";
 import { RDPerformanceReport } from "./components/RDPerformanceReport";
 import { TaskAgendaView } from "./components/TaskAgendaView";
 import { DevelopmentReportModal } from "./components/DevelopmentReportModal";
+import { TrialComparisonModal } from "./components/TrialComparisonModal";
+import { SystemGuideView } from "./components/SystemGuideView";
 import {
   DEVELOPMENT_TYPE_OPTIONS,
   DossierDraft,
 } from "./utils/developmentReportPdf";
+import {
+  getDevelopmentCompleteness,
+  getIterationReasonOption,
+  getSensoryDimensionAverage,
+  ITERATION_REASON_OPTIONS,
+} from "./utils/developmentHealth";
+import { calculateFormulationTech } from "./services/formulationTechService";
 import {
   Ingredient,
   Recipe,
@@ -123,6 +135,9 @@ import {
   DevelopmentProject,
   DevelopmentReference,
   DevelopmentCategoryType,
+  IterationReason,
+  SensoryAnalysis,
+  SensoryVerdict,
   ProductArea,
   ProjectPriority,
   ProjectStatus,
@@ -206,6 +221,7 @@ type AppView =
   | "recipes"
   | "ingredients"
   | "guide"
+  | "instructivo"
   | "developments"
   | "trial_formulas"
   | "asistente_formulacion"
@@ -482,6 +498,15 @@ const IngredientRow = ({
       <td className="text-center font-mono text-base font-bold text-white/40">
         {typeof ing.sugars === "number" ? ing.sugars.toFixed(1) : ing.sugars}g
       </td>
+      <td className="text-right font-mono text-xs font-bold px-3 whitespace-nowrap">
+        {typeof ing.costPerKg === "number" && ing.costPerKg > 0 ? (
+          <span className="text-emerald-400">
+            ${ing.costPerKg.toLocaleString("es-AR")}
+          </span>
+        ) : (
+          <span className="text-white/20">--</span>
+        )}
+      </td>
       <td className="text-left">
         <div className="flex flex-col gap-1">
           {ing.isTrialOnly ? (
@@ -642,13 +667,26 @@ export default function App() {
   const [resolvingTrialProject, setResolvingTrialProject] =
     useState<DevelopmentProject | null>(null);
   const [trialNotes, setTrialNotes] = useState("");
-  const [sensoryTrialData, setSensoryTrialData] = useState({
+  const [sensoryTrialData, setSensoryTrialData] = useState<SensoryAnalysis>({
     temperature: "",
     texture: "",
     flavor: "",
     hardness: "",
     decoration: "",
   });
+  const [trialIterationReason, setTrialIterationReason] =
+    useState<IterationReason>("textura_estructura");
+  const [trialIterationReasonNote, setTrialIterationReasonNote] = useState("");
+  const [nextTrialPromptProject, setNextTrialPromptProject] =
+    useState<DevelopmentProject | null>(null);
+  const [nextTrialReason, setNextTrialReason] =
+    useState<IterationReason>("textura_estructura");
+  const [nextTrialReasonNote, setNextTrialReasonNote] = useState("");
+  const [guidedClosureProject, setGuidedClosureProject] =
+    useState<DevelopmentProject | null>(null);
+  const [comparingSiblings, setComparingSiblings] = useState<
+    DevelopmentProject[] | null
+  >(null);
   const [trialExecutionDate, setTrialExecutionDate] = useState<string>("");
   const [testingDate, setTestingDate] = useState<string>("");
   const [viewingNotesProject, setViewingNotesProject] =
@@ -939,6 +977,11 @@ export default function App() {
     [selectedRecipe, ingredients, recipes],
   );
 
+  const formulationTechData = useMemo(
+    () => calculateFormulationTech(selectedRecipe, ingredients, recipes),
+    [selectedRecipe, ingredients, recipes],
+  );
+
   const recipeTotalWeight = useMemo(
     () => selectedRecipe.ingredients.reduce((acc, i) => acc + i.amount, 0),
     [selectedRecipe.ingredients],
@@ -946,10 +989,10 @@ export default function App() {
 
   const filteredRecipesByView = useMemo(() => {
     return recipes.filter((recipe) => {
+      const isTrialAny =
+        recipe.isTrialFormula === true || recipe.isTrial === true;
       const belongsToView =
-        view === "trial_formulas"
-          ? recipe.isTrialFormula === true
-          : !recipe.isTrialFormula;
+        view === "trial_formulas" ? isTrialAny : !isTrialAny;
       if (!belongsToView) return false;
 
       const isArchived = recipe.isArchived === true;
@@ -2496,10 +2539,18 @@ export default function App() {
   const handleUpdateDevelopmentStatus = async (
     dev: DevelopmentProject,
     newStatus: ProjectStatus,
+    forceClosure = false,
   ) => {
     if (!user) return;
     try {
       if (newStatus === "finalizado") {
+        if (!forceClosure) {
+          const health = getDevelopmentCompleteness(dev, recipes);
+          if (health.missingCore.length > 0) {
+            setGuidedClosureProject(dev);
+            return;
+          }
+        }
         await saveDevelopment(
           {
             ...dev,
@@ -2514,7 +2565,7 @@ export default function App() {
           {
             ...dev,
             status: "en_progreso",
-            finishedAt: null,
+            finishedAt: null as any,
             updatedAt: Date.now(),
           },
           user.uid,
@@ -3086,6 +3137,8 @@ export default function App() {
           code: newCode,
           status: "pendiente",
           notes: updatedCurrent.notes, // Inherit notes history
+          iterationReason: trialIterationReason,
+          iterationReasonNote: trialIterationReasonNote.trim() || undefined,
           createdAt: Date.now(),
           updatedAt: Date.now(),
           startedAt: Date.now(),
@@ -3119,13 +3172,15 @@ export default function App() {
         };
         await saveDevelopment(newTrial, user.uid);
 
-        alert(`Prueba registrada. Nueva versión: ${newCode}`);
+        showToast(`Prueba registrada. Nueva versión: ${newCode}`, "success");
 
         // Limpiar estado
         setResolvingTrialProject(null);
         setTrialNotes("");
         setTrialExecutionDate("");
         setTestingDate("");
+        setTrialIterationReason("textura_estructura");
+        setTrialIterationReasonNote("");
         setSensoryTrialData({
           temperature: "",
           texture: "",
@@ -3148,7 +3203,21 @@ export default function App() {
     const currentLetter = dev.trialLetter || "A";
     const nextLetter = String.fromCharCode(currentLetter.charCodeAt(0) + 1);
     if (nextLetter > "Z") {
-      alert("Se alcanzó el límite de versiones (Z).");
+      showToast("Se alcanzó el límite de versiones (Z).", "warning");
+      return;
+    }
+    setNextTrialReason("textura_estructura");
+    setNextTrialReasonNote("");
+    setNextTrialPromptProject(dev);
+  };
+
+  const confirmCreateNextTrialInline = async () => {
+    if (!user || !nextTrialPromptProject) return;
+    const dev = nextTrialPromptProject;
+    const currentLetter = dev.trialLetter || "A";
+    const nextLetter = String.fromCharCode(currentLetter.charCodeAt(0) + 1);
+    if (nextLetter > "Z") {
+      showToast("Se alcanzó el límite de versiones (Z).", "warning");
       return;
     }
 
@@ -3156,99 +3225,92 @@ export default function App() {
     const sequence = dev.sequenceNumber.toString().padStart(3, "0");
     const newCode = `DE-GI-${areaCode}-${sequence}${nextLetter}`;
 
-    triggerConfirm(
-      "Generar Nueva Versión",
-      `¿Seguro que deseas cerrar la versión actual (${currentLetter}) y generar una nueva versión de prueba (${nextLetter})? Se creará una fila de desarrollo inicializada en 'Pendiente' con la versión consecutiva con campos limpios.`,
-      async () => {
-        try {
-          // Cloned recipe logic for trial formulation archiving & continuation
-          let newRecipeId = dev.recipeId;
-          if (dev.recipeId) {
-            const prevRecipe = recipes.find((r) => r.id === dev.recipeId);
-            if (prevRecipe) {
-              // Mark prev formulation as unsatisfactory/cancelled for this specific trial code
-              await saveRecipe(
-                {
-                  ...prevRecipe,
-                  isTrialFormula: true,
-                  isSatisfactory: false,
-                  trialCode: dev.code,
-                },
-                user.uid,
-              );
-
-              // Clone previous formulation for the new trial
-              newRecipeId = `recipe_${Date.now()}`;
-              const clonedRecipe: Recipe = {
-                ...prevRecipe,
-                id: newRecipeId,
-                name: `${dev.productName} (${newCode})`,
-                sourceProjectId: `dev_${Date.now()}_${nextLetter}`,
-                isTrialFormula: true,
-                isSatisfactory: undefined,
-                trialCode: newCode,
-              };
-              await saveRecipe(clonedRecipe, user.uid);
-            }
-          }
-
-          await saveDevelopment(
+    try {
+      let newRecipeId = dev.recipeId;
+      if (dev.recipeId) {
+        const prevRecipe = recipes.find((r) => r.id === dev.recipeId);
+        if (prevRecipe) {
+          await saveRecipe(
             {
-              ...dev,
-              status: "finalizado",
-              finishedAt: Date.now(),
-              updatedAt: Date.now(),
+              ...prevRecipe,
+              isTrialFormula: true,
+              isSatisfactory: false,
+              trialCode: dev.code,
             },
             user.uid,
           );
-          await saveDevelopment(
-            {
-              ...dev,
-              id: `dev_${Date.now()}_${nextLetter}`,
-              trialLetter: nextLetter,
-              code: newCode,
-              status: "pendiente",
-              createdAt: Date.now(),
-              updatedAt: Date.now(),
-              startedAt: Date.now(),
-              recipeId: newRecipeId,
-              trialExecutionDate: undefined,
-              testingDate: undefined,
-              sensoryAnalysis: undefined,
-              finishedAt: undefined,
-              prodTrialNotes: undefined,
-              prodTrialDate: undefined,
-              prodTrialEquipment: undefined,
-              prodTrialStartTime: undefined,
-              prodTrialEndTime: undefined,
-              tasks: (() => {
-                const orig = dev.tasks || [];
-                const ts = Date.now();
-                const idMap = new Map<string, string>();
-                orig.forEach((t, idx) => {
-                  idMap.set(t.id, `task_${ts}_${idx}_${Math.random().toString(36).slice(2, 6)}`);
-                });
-                return orig.map((t) => ({
-                  ...t,
-                  id: idMap.get(t.id)!,
-                  dependencyId: t.dependencyId ? idMap.get(t.dependencyId) || t.dependencyId : undefined,
-                  completed: Boolean(t.completed),
-                }));
-              })(),
-              references: dev.references
-                ? dev.references.map((r) => ({ ...r }))
-                : undefined,
-            },
-            user.uid,
-          );
-        } catch (err) {
-          console.error("Error creating inline trial version:", err);
-          alert("Error al generar nueva prueba.");
+
+          newRecipeId = `recipe_${Date.now()}`;
+          const clonedRecipe: Recipe = {
+            ...prevRecipe,
+            id: newRecipeId,
+            name: `${dev.productName} (${newCode})`,
+            sourceProjectId: `dev_${Date.now()}_${nextLetter}`,
+            isTrialFormula: true,
+            isSatisfactory: undefined,
+            trialCode: newCode,
+          };
+          await saveRecipe(clonedRecipe, user.uid);
         }
-      },
-      "info",
-      "Generar Versión",
-    );
+      }
+
+      await saveDevelopment(
+        {
+          ...dev,
+          status: "finalizado",
+          finishedAt: Date.now(),
+          updatedAt: Date.now(),
+        },
+        user.uid,
+      );
+      await saveDevelopment(
+        {
+          ...dev,
+          id: `dev_${Date.now()}_${nextLetter}`,
+          trialLetter: nextLetter,
+          code: newCode,
+          status: "pendiente",
+          iterationReason: nextTrialReason,
+          iterationReasonNote: nextTrialReasonNote.trim() || undefined,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          startedAt: Date.now(),
+          recipeId: newRecipeId,
+          trialExecutionDate: undefined,
+          testingDate: undefined,
+          sensoryAnalysis: undefined,
+          finishedAt: undefined,
+          prodTrialNotes: undefined,
+          prodTrialDate: undefined,
+          prodTrialEquipment: undefined,
+          prodTrialStartTime: undefined,
+          prodTrialEndTime: undefined,
+          tasks: (() => {
+            const orig = dev.tasks || [];
+            const ts = Date.now();
+            const idMap = new Map<string, string>();
+            orig.forEach((t, idx) => {
+              idMap.set(t.id, `task_${ts}_${idx}_${Math.random().toString(36).slice(2, 6)}`);
+            });
+            return orig.map((t) => ({
+              ...t,
+              id: idMap.get(t.id)!,
+              dependencyId: t.dependencyId ? idMap.get(t.dependencyId) || t.dependencyId : undefined,
+              completed: Boolean(t.completed),
+            }));
+          })(),
+          references: dev.references
+            ? dev.references.map((r) => ({ ...r }))
+            : undefined,
+        },
+        user.uid,
+      );
+      setNextTrialPromptProject(null);
+      showToast(`Nueva versión generada: ${newCode}`, "success");
+    } catch (err) {
+      console.error("Error creating inline trial version:", err);
+      showToast("Error al generar nueva prueba.", "error");
+    }
   };
 
   const seedDatabase = async () => {
@@ -3333,13 +3395,14 @@ export default function App() {
             { id: "dashboard", icon: LayoutDashboard, label: "Panel General" },
             { id: "developments", icon: GitMerge, label: "Tabla de Desarrollo" },
             { id: "agenda_tareas", icon: BookOpen, label: "Agenda" },
+            { id: "trial_formulas", icon: FlaskRound, label: "Pruebas de Fórmulas" },
             { id: "recipes", icon: FlaskConical, label: "Formulación Técnica" },
             { id: "ingredients", icon: Database, label: "Almacén I+D" },
-            { id: "trial_manager", icon: FlaskRound, label: "Laboratorio I+D" },
             { id: "guide", icon: FileText, label: "Normativas" },
             { id: "calendario", icon: Calendar, label: "Calendario I+D" },
             { id: "rd_report", icon: BarChart3, label: "Reporte I+D" },
             { id: "asistente_formulacion", icon: Sparkles, label: "Asistente Formulación" },
+            { id: "instructivo", icon: HelpCircle, label: "Instructivo" },
           ].map((item) => (
             <button
               key={item.id}
@@ -3492,6 +3555,7 @@ export default function App() {
               {view === "ingredients" && "Almacén I+D"}
               {view === "trial_manager" && "Laboratorio I+D (Pruebas)"}
               {view === "guide" && "Normativas"}
+              {view === "instructivo" && "Instructivo Operativo I+D"}
               {view === "asistente_formulacion" && "Asistente de Formulación AI"}
               {view === "calendario" && "Calendario I+D"}
               {view === "rd_report" && "Reporte de Performance I+D"}
@@ -3621,6 +3685,18 @@ export default function App() {
                   className="h-full overflow-hidden"
                 >
                   <NormativasView />
+                </motion.div>
+              )}
+
+              {view === "instructivo" && (
+                <motion.div
+                  key="instructivo"
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -12 }}
+                  className="h-full overflow-hidden"
+                >
+                  <SystemGuideView />
                 </motion.div>
               )}
 
@@ -4266,21 +4342,51 @@ export default function App() {
                                           </>
                                         )}
                                       </div>
-                                      <div className="flex items-center gap-2">
-                                        <span className="text-[8px] uppercase font-bold px-1.5 py-0.5 bg-white/5 text-white/40 rounded border border-white/5">
-                                          v.{dev.trialLetter || "A"}
-                                        </span>
-                                        <button
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleCreateNextTrialInline(dev);
-                                          }}
-                                          className="p-1 px-2 text-[8px] font-bold uppercase bg-[var(--accent)]/10 text-[var(--accent)] rounded hover:bg-[var(--accent)] hover:text-white transition-all flex items-center gap-1"
-                                          title="Generar nueva versión de prueba"
-                                        >
-                                          <Plus size={8} /> New Trial
-                                        </button>
-                                      </div>
+                                      {(() => {
+                                        const health = getDevelopmentCompleteness(dev, recipes);
+                                        const reasonOpt = getIterationReasonOption(dev.iterationReason);
+                                        const healthClass =
+                                          health.level === "completo"
+                                            ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-400"
+                                            : health.level === "parcial"
+                                              ? "bg-amber-500/15 border-amber-500/30 text-amber-300"
+                                              : "bg-rose-500/15 border-rose-500/30 text-rose-400";
+                                        return (
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className="text-[8px] uppercase font-bold px-1.5 py-0.5 bg-white/5 text-white/40 rounded border border-white/5">
+                                              v.{dev.trialLetter || "A"}
+                                            </span>
+                                            <span
+                                              className={`text-[8px] uppercase font-bold px-1.5 py-0.5 rounded border font-mono tabular-nums ${healthClass}`}
+                                              title={
+                                                health.missingAll.length > 0
+                                                  ? `Faltantes: ${health.missingAll.join(", ")}`
+                                                  : "Ficha técnica 100% completa"
+                                              }
+                                            >
+                                              Salud {health.score}/{health.maxScore}
+                                            </span>
+                                            <button
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleCreateNextTrialInline(dev);
+                                              }}
+                                              className="p-1 px-2 text-[8px] font-bold uppercase bg-[var(--accent)]/10 text-[var(--accent)] rounded hover:bg-[var(--accent)] hover:text-white transition-all flex items-center gap-1 whitespace-nowrap"
+                                              title="Generar nueva versión de prueba"
+                                            >
+                                              <Plus size={8} /> New Trial
+                                            </button>
+                                            {reasonOpt && (
+                                              <span
+                                                className={`text-[8px] uppercase font-bold px-1.5 py-0.5 rounded border ${reasonOpt.badgeClass}`}
+                                                title={dev.iterationReasonNote || reasonOpt.description}
+                                              >
+                                                {reasonOpt.shortLabel}
+                                              </span>
+                                            )}
+                                          </div>
+                                        );
+                                      })()}
                                     </div>
                                   </td>
                                   <td className="p-0 @6xl:px-2.5 @7xl:px-4 @6xl:py-5 @6xl:table-cell flex-1 min-w-[140px]">
@@ -4592,6 +4698,8 @@ export default function App() {
                                               setTrialNotes("");
                                               setTrialExecutionDate("");
                                               setTestingDate("");
+                                              setTrialIterationReason("textura_estructura");
+                                              setTrialIterationReasonNote("");
                                               setSensoryTrialData({
                                                 temperature:
                                                   dev.sensoryAnalysis
@@ -4608,6 +4716,26 @@ export default function App() {
                                                 decoration:
                                                   dev.sensoryAnalysis
                                                     ?.decoration || "",
+                                                temperatureScore:
+                                                  dev.sensoryAnalysis?.temperatureScore,
+                                                textureScore:
+                                                  dev.sensoryAnalysis?.textureScore,
+                                                flavorScore:
+                                                  dev.sensoryAnalysis?.flavorScore,
+                                                hardnessScore:
+                                                  dev.sensoryAnalysis?.hardnessScore,
+                                                decorationScore:
+                                                  dev.sensoryAnalysis?.decorationScore,
+                                                overallScore:
+                                                  dev.sensoryAnalysis?.overallScore,
+                                                sensoryStatus:
+                                                  dev.sensoryAnalysis?.sensoryStatus,
+                                                brix: dev.sensoryAnalysis?.brix,
+                                                ph: dev.sensoryAnalysis?.ph,
+                                                overrunPercent:
+                                                  dev.sensoryAnalysis?.overrunPercent,
+                                                shelfLifeDays:
+                                                  dev.sensoryAnalysis?.shelfLifeDays,
                                               });
                                             }}
                                             className="px-2.5 py-2 bg-emerald-500/10 border border-emerald-500/20 text-emerald-500 rounded-xl hover:bg-emerald-500 hover:text-white transition-all flex items-center gap-1 whitespace-nowrap shrink-0"
@@ -4955,10 +5083,41 @@ export default function App() {
                                         </div>
 
                                         <div className="space-y-6">
-                                          <h4 className="text-sm font-bold uppercase tracking-widest text-[var(--accent)] flex items-center gap-2">
-                                            <Fingerprint size={16} /> Análisis
-                                            Sensorial
-                                          </h4>
+                                          <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <h4 className="text-sm font-bold uppercase tracking-widest text-[var(--accent)] flex items-center gap-2">
+                                              <Fingerprint size={16} /> Análisis
+                                              Sensorial
+                                            </h4>
+                                            {(() => {
+                                              const avg = getSensoryDimensionAverage(
+                                                dev.sensoryAnalysis,
+                                              );
+                                              const verdict =
+                                                dev.sensoryAnalysis?.sensoryStatus;
+                                              return (
+                                                <div className="flex items-center gap-1.5">
+                                                  {avg !== null && (
+                                                    <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-lg bg-[var(--accent)]/15 text-[var(--accent)] border border-[var(--accent)]/30 tabular-nums">
+                                                      {avg.toFixed(1)}/5
+                                                    </span>
+                                                  )}
+                                                  {verdict && (
+                                                    <span
+                                                      className={`text-[9px] uppercase font-bold px-2 py-0.5 rounded-lg border ${
+                                                        verdict === "aprobado"
+                                                          ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-400"
+                                                          : verdict === "ajustar"
+                                                            ? "bg-amber-500/15 border-amber-500/30 text-amber-300"
+                                                            : "bg-rose-500/15 border-rose-500/30 text-rose-400"
+                                                      }`}
+                                                    >
+                                                      {verdict}
+                                                    </span>
+                                                  )}
+                                                </div>
+                                              );
+                                            })()}
+                                          </div>
                                           <div className="grid grid-cols-1 gap-3">
                                             {[
                                               {
@@ -4966,6 +5125,9 @@ export default function App() {
                                                 value:
                                                   dev.sensoryAnalysis
                                                     ?.temperature,
+                                                score:
+                                                  dev.sensoryAnalysis
+                                                    ?.temperatureScore,
                                                 icon: Thermometer,
                                                 color: "text-blue-400",
                                               },
@@ -4973,6 +5135,9 @@ export default function App() {
                                                 label: "Textura",
                                                 value:
                                                   dev.sensoryAnalysis?.texture,
+                                                score:
+                                                  dev.sensoryAnalysis
+                                                    ?.textureScore,
                                                 icon: Fingerprint,
                                                 color: "text-amber-400",
                                               },
@@ -4980,6 +5145,9 @@ export default function App() {
                                                 label: "Sabor",
                                                 value:
                                                   dev.sensoryAnalysis?.flavor,
+                                                score:
+                                                  dev.sensoryAnalysis
+                                                    ?.flavorScore,
                                                 icon: Utensils,
                                                 color: "text-rose-400",
                                               },
@@ -4987,6 +5155,9 @@ export default function App() {
                                                 label: "Dureza",
                                                 value:
                                                   dev.sensoryAnalysis?.hardness,
+                                                score:
+                                                  dev.sensoryAnalysis
+                                                    ?.hardnessScore,
                                                 icon: Gauge,
                                                 color: "text-purple-400",
                                               },
@@ -4995,6 +5166,9 @@ export default function App() {
                                                 value:
                                                   dev.sensoryAnalysis
                                                     ?.decoration,
+                                                score:
+                                                  dev.sensoryAnalysis
+                                                    ?.decorationScore,
                                                 icon: Palette,
                                                 color: "text-emerald-400",
                                               },
@@ -5008,10 +5182,17 @@ export default function App() {
                                                 >
                                                   <item.icon size={14} />
                                                 </div>
-                                                <div className="flex-1">
-                                                  <p className="text-[10px] uppercase font-bold text-white/30 tracking-widest">
-                                                    {item.label}
-                                                  </p>
+                                                <div className="flex-1 min-w-0">
+                                                  <div className="flex items-center justify-between gap-2">
+                                                    <p className="text-[10px] uppercase font-bold text-white/30 tracking-widest">
+                                                      {item.label}
+                                                    </p>
+                                                    {typeof item.score === "number" && (
+                                                      <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-white/10 text-white/80 tabular-nums">
+                                                        {item.score}/5
+                                                      </span>
+                                                    )}
+                                                  </div>
                                                   <p className="text-sm text-white/80">
                                                     {item.value || "-"}
                                                   </p>
@@ -5019,6 +5200,33 @@ export default function App() {
                                               </div>
                                             ))}
                                           </div>
+                                          {(dev.sensoryAnalysis?.brix !== undefined ||
+                                            dev.sensoryAnalysis?.ph !== undefined ||
+                                            dev.sensoryAnalysis?.overrunPercent !== undefined ||
+                                            dev.sensoryAnalysis?.shelfLifeDays !== undefined) && (
+                                            <div className="flex flex-wrap gap-2 pt-1">
+                                              {dev.sensoryAnalysis?.brix !== undefined && (
+                                                <span className="text-[10px] font-mono px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-white/75 tabular-nums">
+                                                  °Brix: {dev.sensoryAnalysis.brix}
+                                                </span>
+                                              )}
+                                              {dev.sensoryAnalysis?.ph !== undefined && (
+                                                <span className="text-[10px] font-mono px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-white/75 tabular-nums">
+                                                  pH: {dev.sensoryAnalysis.ph}
+                                                </span>
+                                              )}
+                                              {dev.sensoryAnalysis?.overrunPercent !== undefined && (
+                                                <span className="text-[10px] font-mono px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-white/75 tabular-nums">
+                                                  Overrun: {dev.sensoryAnalysis.overrunPercent}%
+                                                </span>
+                                              )}
+                                              {dev.sensoryAnalysis?.shelfLifeDays !== undefined && (
+                                                <span className="text-[10px] font-mono px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-white/75 tabular-nums">
+                                                  Vida útil: {dev.sensoryAnalysis.shelfLifeDays}d
+                                                </span>
+                                              )}
+                                            </div>
+                                          )}
                                         </div>
 
                                         <div className="space-y-6">
@@ -5416,23 +5624,39 @@ export default function App() {
                                               </div>
 
                                               {siblingTrials.length > 0 && (
-                                                <button
-                                                  onClick={() =>
-                                                    handleAnalyzeTrials(
-                                                      dev,
-                                                      siblingTrials,
-                                                    )
-                                                  }
-                                                  disabled={
-                                                    analyzingDevId === dev.id
-                                                  }
-                                                  className="px-6 py-3 bg-gradient-to-r from-purple-500/20 to-indigo-500/20 hover:from-purple-500 hover:to-indigo-500 hover:text-white text-purple-400 border border-purple-500/30 rounded-2xl text-xs font-bold uppercase tracking-wider flex items-center gap-2 transition-all shadow-md active:scale-95 disabled:opacity-50"
-                                                >
-                                                  <Sparkles size={16} />
-                                                  {analyzingDevId === dev.id
-                                                    ? "Analizando con IA..."
-                                                    : "Analizar Evolución de Pruebas con IA"}
-                                                </button>
+                                                <div className="flex flex-wrap items-center gap-2.5">
+                                                  {siblingTrials.length >= 2 && (
+                                                    <button
+                                                      onClick={() =>
+                                                        setComparingSiblings(
+                                                          siblingTrials,
+                                                        )
+                                                      }
+                                                      className="px-5 py-3 bg-sky-500/15 hover:bg-sky-500 hover:text-white text-sky-300 border border-sky-500/30 rounded-2xl text-xs font-bold uppercase tracking-wider flex items-center gap-2 transition-all shadow-md whitespace-nowrap"
+                                                    >
+                                                      <GitCompare size={16} />
+                                                      Comparar Pruebas (
+                                                      {siblingTrials.length})
+                                                    </button>
+                                                  )}
+                                                  <button
+                                                    onClick={() =>
+                                                      handleAnalyzeTrials(
+                                                        dev,
+                                                        siblingTrials,
+                                                      )
+                                                    }
+                                                    disabled={
+                                                      analyzingDevId === dev.id
+                                                    }
+                                                    className="px-6 py-3 bg-gradient-to-r from-purple-500/20 to-indigo-500/20 hover:from-purple-500 hover:to-indigo-500 hover:text-white text-purple-400 border border-purple-500/30 rounded-2xl text-xs font-bold uppercase tracking-wider flex items-center gap-2 transition-all shadow-md active:scale-95 disabled:opacity-50 whitespace-nowrap"
+                                                  >
+                                                    <Sparkles size={16} />
+                                                    {analyzingDevId === dev.id
+                                                      ? "Analizando con IA..."
+                                                      : "Analizar Evolución de Pruebas con IA"}
+                                                  </button>
+                                                </div>
                                               )}
                                             </div>
 
@@ -5872,50 +6096,157 @@ export default function App() {
                         </div>
 
                         <div className="space-y-4">
-                          <label className="text-[10px] uppercase font-bold text-[var(--text-s)] tracking-widest px-1 flex items-center gap-2">
-                            <Fingerprint size={12} /> Análisis Sensorial de esta
-                            Prueba
-                          </label>
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                            <label className="text-[10px] uppercase font-bold text-[var(--text-s)] tracking-widest flex items-center gap-2">
+                              <Fingerprint size={12} /> Análisis Sensorial de esta
+                              Prueba (Texto + Score 1–5)
+                            </label>
+                            <div className="flex items-center gap-1.5">
+                              {(["aprobado", "ajustar", "rechazado"] as const).map(
+                                (st) => (
+                                  <button
+                                    key={st}
+                                    type="button"
+                                    onClick={() =>
+                                      setSensoryTrialData((prev) => ({
+                                        ...prev,
+                                        sensoryStatus:
+                                          prev.sensoryStatus === st
+                                            ? undefined
+                                            : st,
+                                      }))
+                                    }
+                                    className={`px-2.5 py-1 rounded-lg text-[9px] font-bold uppercase border transition-all ${
+                                      sensoryTrialData.sensoryStatus === st
+                                        ? st === "aprobado"
+                                          ? "bg-emerald-500 text-white border-emerald-500"
+                                          : st === "ajustar"
+                                            ? "bg-amber-500 text-white border-amber-500"
+                                            : "bg-rose-500 text-white border-rose-500"
+                                        : "bg-white/5 border-white/10 text-white/50 hover:text-white"
+                                    }`}
+                                  >
+                                    {st}
+                                  </button>
+                                ),
+                              )}
+                            </div>
+                          </div>
+
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             {[
                               {
                                 label: "Temperatura",
                                 key: "temperature",
+                                scoreKey: "temperatureScore",
                                 icon: Thermometer,
                               },
                               {
                                 label: "Textura",
                                 key: "texture",
+                                scoreKey: "textureScore",
                                 icon: Fingerprint,
                               },
-                              { label: "Sabor", key: "flavor", icon: Utensils },
-                              { label: "Dureza", key: "hardness", icon: Gauge },
+                              {
+                                label: "Sabor",
+                                key: "flavor",
+                                scoreKey: "flavorScore",
+                                icon: Utensils,
+                              },
+                              {
+                                label: "Dureza",
+                                key: "hardness",
+                                scoreKey: "hardnessScore",
+                                icon: Gauge,
+                              },
                               {
                                 label: "Decoración",
                                 key: "decoration",
+                                scoreKey: "decorationScore",
                                 icon: Palette,
                               },
-                            ].map((field) => (
-                              <div key={field.key} className="space-y-1.5">
-                                <div className="flex items-center gap-2 text-[var(--text-s)] px-1">
-                                  <field.icon size={10} />
-                                  <span className="text-[9px] uppercase font-bold tracking-wider">
-                                    {field.label}
-                                  </span>
+                            ].map((field) => {
+                              const currentScore = (sensoryTrialData as any)?.[
+                                field.scoreKey
+                              ] as number | undefined;
+                              return (
+                                <div key={field.key} className="space-y-1.5">
+                                  <div className="flex items-center justify-between gap-2 px-1">
+                                    <div className="flex items-center gap-1.5 text-[var(--text-s)]">
+                                      <field.icon size={10} />
+                                      <span className="text-[9px] uppercase font-bold tracking-wider">
+                                        {field.label}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-0.5">
+                                      {[1, 2, 3, 4, 5].map((n) => (
+                                        <button
+                                          key={n}
+                                          type="button"
+                                          onClick={() =>
+                                            setSensoryTrialData((prev) => ({
+                                              ...prev,
+                                              [field.scoreKey]:
+                                                currentScore === n
+                                                  ? undefined
+                                                  : n,
+                                            }))
+                                          }
+                                          className={`w-5 h-5 rounded text-[9px] font-mono font-bold transition-all ${
+                                            currentScore === n
+                                              ? "bg-[var(--accent)] text-white"
+                                              : "bg-white/5 text-white/35 hover:text-white"
+                                          }`}
+                                        >
+                                          {n}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                  <input
+                                    type="text"
+                                    value={
+                                      (sensoryTrialData as any)?.[field.key] ||
+                                      ""
+                                    }
+                                    onChange={(e) =>
+                                      setSensoryTrialData((prev) => ({
+                                        ...prev,
+                                        [field.key]: e.target.value,
+                                      }))
+                                    }
+                                    placeholder="Completar..."
+                                    className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl py-2.5 px-4 text-xs outline-none focus:border-[var(--accent)] transition-all text-white/80"
+                                  />
                                 </div>
+                              );
+                            })}
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+                            {[
+                              { key: "brix", label: "°Brix", step: "0.1", placeholder: "Ej: 36.5" },
+                              { key: "ph", label: "pH", step: "0.05", placeholder: "Ej: 6.4" },
+                              { key: "overrunPercent", label: "Overrun %", step: "1", placeholder: "Ej: 35" },
+                              { key: "shelfLifeDays", label: "Vida Útil (d)", step: "1", placeholder: "Ej: 90" },
+                            ].map((lab) => (
+                              <div key={lab.key} className="space-y-1">
+                                <label className="text-[9px] uppercase font-bold text-white/40 tracking-wider px-1">
+                                  {lab.label}
+                                </label>
                                 <input
-                                  type="text"
-                                  value={
-                                    (sensoryTrialData as any)?.[field.key] || ""
-                                  }
-                                  onChange={(e) =>
+                                  type="number"
+                                  step={lab.step}
+                                  value={(sensoryTrialData as any)?.[lab.key] ?? ""}
+                                  onChange={(e) => {
+                                    const raw = e.target.value;
                                     setSensoryTrialData((prev) => ({
                                       ...prev,
-                                      [field.key]: e.target.value,
-                                    }))
-                                  }
-                                  placeholder="Completar..."
-                                  className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl py-2.5 px-4 text-xs outline-none focus:border-[var(--accent)] transition-all text-white/80"
+                                      [lab.key]: raw === "" ? undefined : Number(raw),
+                                    }));
+                                  }}
+                                  placeholder={lab.placeholder}
+                                  className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl py-2 px-3 text-xs font-mono outline-none focus:border-[var(--accent)] text-white/80"
                                 />
                               </div>
                             ))}
@@ -5945,6 +6276,40 @@ export default function App() {
                               value={testingDate}
                               onChange={(e) => setTestingDate(e.target.value)}
                               className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl p-3 text-sm outline-none focus:border-[var(--accent)] transition-all"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="p-4 rounded-2xl bg-amber-500/5 border border-amber-500/20 space-y-3">
+                          <label className="text-[10px] uppercase font-bold text-amber-300 tracking-widest block">
+                            Si generás una Nueva Prueba (versión{" "}
+                            {String.fromCharCode(
+                              (resolvingTrialProject.trialLetter || "A").charCodeAt(0) + 1,
+                            )}
+                            ), indicá el motivo:
+                          </label>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <select
+                              value={trialIterationReason}
+                              onChange={(e) =>
+                                setTrialIterationReason(e.target.value as any)
+                              }
+                              className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl px-3 py-2.5 text-xs text-white outline-none focus:border-amber-400"
+                            >
+                              {ITERATION_REASON_OPTIONS.map((opt) => (
+                                <option key={opt.id} value={opt.id} className="bg-[#0a0a0a]">
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="text"
+                              value={trialIterationReasonNote}
+                              onChange={(e) =>
+                                setTrialIterationReasonNote(e.target.value)
+                              }
+                              placeholder="Detalle breve del ajuste (opcional)..."
+                              className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl px-3 py-2.5 text-xs text-white/80 outline-none focus:border-amber-400"
                             />
                           </div>
                         </div>
@@ -6070,34 +6435,75 @@ export default function App() {
 
                         {/* Column 2: Sensory Analysis */}
                         <div className="space-y-6">
-                          <label className="text-[10px] uppercase font-bold text-[var(--text-s)] tracking-widest px-1 flex items-center gap-2">
-                            <Fingerprint size={12} /> Análisis Sensorial
-                            Específico
-                          </label>
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                            <label className="text-[10px] uppercase font-bold text-[var(--text-s)] tracking-widest flex items-center gap-2">
+                              <Fingerprint size={12} /> Análisis Sensorial
+                              Específico
+                            </label>
+                            <div className="flex items-center gap-1.5">
+                              {(["aprobado", "ajustar", "rechazado"] as const).map(
+                                (st) => (
+                                  <button
+                                    key={st}
+                                    type="button"
+                                    onClick={() =>
+                                      setViewingNotesProject({
+                                        ...viewingNotesProject,
+                                        sensoryAnalysis: {
+                                          ...(viewingNotesProject.sensoryAnalysis || {}),
+                                          sensoryStatus:
+                                            viewingNotesProject.sensoryAnalysis
+                                              ?.sensoryStatus === st
+                                              ? undefined
+                                              : st,
+                                        },
+                                      })
+                                    }
+                                    className={`px-2.5 py-1 rounded-lg text-[9px] font-bold uppercase border transition-all ${
+                                      viewingNotesProject.sensoryAnalysis
+                                        ?.sensoryStatus === st
+                                        ? st === "aprobado"
+                                          ? "bg-emerald-500 text-white border-emerald-500"
+                                          : st === "ajustar"
+                                            ? "bg-amber-500 text-white border-amber-500"
+                                            : "bg-rose-500 text-white border-rose-500"
+                                        : "bg-white/5 border-white/10 text-white/50 hover:text-white"
+                                    }`}
+                                  >
+                                    {st}
+                                  </button>
+                                ),
+                              )}
+                            </div>
+                          </div>
 
                           <div className="grid grid-cols-1 gap-4">
                             {[
                               {
                                 label: "Temperatura",
                                 key: "temperature",
+                                scoreKey: "temperatureScore",
                                 icon: Thermometer,
                                 placeholder: "Ej: -12°C servido",
                               },
                               {
                                 label: "Textura",
                                 key: "texture",
+                                scoreKey: "textureScore",
                                 icon: Fingerprint,
                                 placeholder: "Ej: Cremosa, sin cristales",
                               },
                               {
                                 label: "Sabor",
                                 key: "flavor",
+                                scoreKey: "flavorScore",
                                 icon: Utensils,
                                 placeholder: "Ej: Intenso a pistacho tostado",
                               },
                               {
                                 label: "Dureza",
                                 key: "hardness",
+                                scoreKey: "hardnessScore",
                                 icon: Gauge,
                                 placeholder:
                                   "Ej: Firmeza media, buena estructura",
@@ -6105,36 +6511,110 @@ export default function App() {
                               {
                                 label: "Decoración",
                                 key: "decoration",
+                                scoreKey: "decorationScore",
                                 icon: Palette,
                                 placeholder: "Ej: Pistacho picado y veteado",
                               },
-                            ].map((field) => (
-                              <div key={field.key} className="space-y-1.5">
-                                <div className="flex items-center gap-2 text-[var(--text-s)]">
-                                  <field.icon size={10} />
-                                  <span className="text-[9px] uppercase font-bold tracking-wider">
-                                    {field.label}
-                                  </span>
+                            ].map((field) => {
+                              const currentScore = (
+                                viewingNotesProject.sensoryAnalysis as any
+                              )?.[field.scoreKey] as number | undefined;
+                              return (
+                                <div key={field.key} className="space-y-1.5">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2 text-[var(--text-s)]">
+                                      <field.icon size={10} />
+                                      <span className="text-[9px] uppercase font-bold tracking-wider">
+                                        {field.label}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-1">
+                                      {[1, 2, 3, 4, 5].map((n) => (
+                                        <button
+                                          key={n}
+                                          type="button"
+                                          onClick={() =>
+                                            setViewingNotesProject({
+                                              ...viewingNotesProject,
+                                              sensoryAnalysis: {
+                                                ...(viewingNotesProject.sensoryAnalysis ||
+                                                  {}),
+                                                [field.scoreKey]:
+                                                  currentScore === n
+                                                    ? undefined
+                                                    : n,
+                                              },
+                                            })
+                                          }
+                                          className={`w-5 h-5 rounded text-[9px] font-mono font-bold transition-all ${
+                                            currentScore === n
+                                              ? "bg-[var(--accent)] text-white"
+                                              : "bg-white/5 text-white/35 hover:text-white"
+                                          }`}
+                                        >
+                                          {n}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                  <input
+                                    type="text"
+                                    value={
+                                      (
+                                        viewingNotesProject.sensoryAnalysis as any
+                                      )?.[field.key] || ""
+                                    }
+                                    onChange={(e) =>
+                                      setViewingNotesProject({
+                                        ...viewingNotesProject,
+                                        sensoryAnalysis: {
+                                          ...(viewingNotesProject.sensoryAnalysis ||
+                                            {}),
+                                          [field.key]: e.target.value,
+                                        },
+                                      })
+                                    }
+                                    placeholder={field.placeholder}
+                                    className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl py-3 px-4 text-sm outline-none focus:border-[var(--accent)] transition-all text-white/80"
+                                  />
                                 </div>
+                              );
+                            })}
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+                            {[
+                              { key: "brix", label: "°Brix", step: "0.1", placeholder: "36.5" },
+                              { key: "ph", label: "pH", step: "0.05", placeholder: "6.4" },
+                              { key: "overrunPercent", label: "Overrun %", step: "1", placeholder: "35" },
+                              { key: "shelfLifeDays", label: "Vida Útil (d)", step: "1", placeholder: "90" },
+                            ].map((lab) => (
+                              <div key={lab.key} className="space-y-1">
+                                <label className="text-[9px] uppercase font-bold text-white/40 tracking-wider">
+                                  {lab.label}
+                                </label>
                                 <input
-                                  type="text"
+                                  type="number"
+                                  step={lab.step}
                                   value={
-                                    (
-                                      viewingNotesProject.sensoryAnalysis as any
-                                    )?.[field.key] || ""
+                                    (viewingNotesProject.sensoryAnalysis as any)?.[
+                                      lab.key
+                                    ] ?? ""
                                   }
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    const raw = e.target.value;
                                     setViewingNotesProject({
                                       ...viewingNotesProject,
                                       sensoryAnalysis: {
                                         ...(viewingNotesProject.sensoryAnalysis ||
                                           {}),
-                                        [field.key]: e.target.value,
+                                        [lab.key]:
+                                          raw === "" ? undefined : Number(raw),
                                       },
-                                    })
-                                  }
-                                  placeholder={field.placeholder}
-                                  className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl py-3 px-4 text-sm outline-none focus:border-[var(--accent)] transition-all text-white/80"
+                                    });
+                                  }}
+                                  placeholder={lab.placeholder}
+                                  className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl py-2 px-3 text-xs font-mono outline-none focus:border-[var(--accent)] text-white/80"
                                 />
                               </div>
                             ))}
@@ -6555,6 +7035,188 @@ export default function App() {
                   onSaveDossier={handleSaveDevelopmentDossier}
                 />
               )}
+
+              {comparingSiblings && (
+                <TrialComparisonModal
+                  siblings={comparingSiblings}
+                  recipes={recipes}
+                  ingredients={ingredients}
+                  onClose={() => setComparingSiblings(null)}
+                  onOpenRecipe={(rid) => {
+                    setComparingSiblings(null);
+                    setSelectedRecipeId(rid);
+                    navigateTo("recipes");
+                  }}
+                />
+              )}
+
+              {nextTrialPromptProject && (
+                <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[105] flex items-center justify-center p-4 sm:p-6">
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.95 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    className="bg-[var(--surface)] border border-[var(--border)] w-full max-w-md rounded-3xl overflow-hidden shadow-2xl"
+                  >
+                    <div className="p-6 border-b border-white/5 flex items-center justify-between">
+                      <div>
+                        <span className="text-[10px] font-bold uppercase tracking-widest text-[var(--accent)]">
+                          Generar Nueva Versión
+                        </span>
+                        <h3 className="text-lg font-medium text-white mt-0.5">
+                          {nextTrialPromptProject.productName} (v.
+                          {nextTrialPromptProject.trialLetter || "A"} →{" "}
+                          {String.fromCharCode(
+                            (nextTrialPromptProject.trialLetter || "A").charCodeAt(0) + 1,
+                          )}
+                          )
+                        </h3>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setNextTrialPromptProject(null)}
+                        className="p-2 text-white/40 hover:text-white rounded-xl hover:bg-white/5"
+                      >
+                        <X size={18} />
+                      </button>
+                    </div>
+                    <div className="p-6 space-y-4">
+                      <div className="space-y-1.5">
+                        <label className="text-[10px] font-bold uppercase tracking-wider text-white/60">
+                          Motivo principal de la nueva prueba
+                        </label>
+                        <select
+                          value={nextTrialReason}
+                          onChange={(e) =>
+                            setNextTrialReason(e.target.value as any)
+                          }
+                          className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl px-3.5 py-2.5 text-sm text-white outline-none focus:border-[var(--accent)]"
+                        >
+                          {ITERATION_REASON_OPTIONS.map((opt) => (
+                            <option key={opt.id} value={opt.id} className="bg-[#0a0a0a]">
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="space-y-1.5">
+                        <label className="text-[10px] font-bold uppercase tracking-wider text-white/60">
+                          Nota breve del ajuste (opcional)
+                        </label>
+                        <input
+                          type="text"
+                          value={nextTrialReasonNote}
+                          onChange={(e) => setNextTrialReasonNote(e.target.value)}
+                          placeholder="Ej: Subir PAC a 270 / bajar dulzor 10%..."
+                          className="w-full bg-[var(--bg)] border border-[var(--border)] rounded-xl px-3.5 py-2.5 text-sm text-white/80 outline-none focus:border-[var(--accent)]"
+                        />
+                      </div>
+                      <div className="flex justify-end gap-3 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setNextTrialPromptProject(null)}
+                          className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-semibold text-white/70"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={confirmCreateNextTrialInline}
+                          className="px-5 py-2.5 rounded-xl bg-[var(--accent)] hover:brightness-110 text-xs font-bold uppercase tracking-wider text-white"
+                        >
+                          Crear Versión{" "}
+                          {String.fromCharCode(
+                            (nextTrialPromptProject.trialLetter || "A").charCodeAt(0) + 1,
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </motion.div>
+                </div>
+              )}
+
+              {guidedClosureProject && (() => {
+                const health = getDevelopmentCompleteness(
+                  guidedClosureProject,
+                  recipes,
+                );
+                return (
+                  <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-[105] flex items-center justify-center p-4 sm:p-6">
+                    <motion.div
+                      initial={{ opacity: 0, scale: 0.95 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      className="bg-[var(--surface)] border border-amber-500/30 w-full max-w-md rounded-3xl overflow-hidden shadow-2xl"
+                    >
+                      <div className="p-6 border-b border-white/5 flex items-center justify-between">
+                        <div className="flex items-center gap-2.5 text-amber-300">
+                          <ShieldCheck size={18} />
+                          <div>
+                            <h3 className="text-base font-bold text-white">
+                              Cierre Guiado de Desarrollo
+                            </h3>
+                            <p className="text-[11px] text-white/50">
+                              {guidedClosureProject.code} · Salud actual {health.score}/{health.maxScore}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setGuidedClosureProject(null)}
+                          className="p-2 text-white/40 hover:text-white rounded-xl hover:bg-white/5"
+                        >
+                          <X size={18} />
+                        </button>
+                      </div>
+                      <div className="p-6 space-y-4">
+                        <p className="text-sm text-white/75 leading-relaxed">
+                          Antes de marcar este desarrollo como{" "}
+                          <strong className="text-white">Finalizado</strong>, te
+                          falta completar algunos datos clave para conservar la
+                          trazabilidad histórica:
+                        </p>
+                        <ul className="space-y-1.5 bg-amber-500/5 border border-amber-500/20 rounded-2xl p-4">
+                          {health.missingCore.map((item) => (
+                            <li
+                              key={item}
+                              className="text-xs text-amber-200 flex items-center gap-2"
+                            >
+                              <AlertCircle size={13} className="text-amber-400 shrink-0" />
+                              <span>{item}</span>
+                            </li>
+                          ))}
+                        </ul>
+                        <div className="flex flex-col sm:flex-row justify-end gap-2.5 pt-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const proj = guidedClosureProject;
+                              setGuidedClosureProject(null);
+                              setViewingNotesProject(proj);
+                            }}
+                            className="px-4 py-2.5 rounded-xl bg-[var(--accent)] hover:brightness-110 text-xs font-bold uppercase tracking-wider text-white whitespace-nowrap"
+                          >
+                            Completar Informe / Sensorial
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const proj = guidedClosureProject;
+                              setGuidedClosureProject(null);
+                              await handleUpdateDevelopmentStatus(
+                                proj,
+                                "finalizado",
+                                true,
+                              );
+                            }}
+                            className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-xs font-semibold text-white/75 whitespace-nowrap"
+                          >
+                            Finalizar Igual
+                          </button>
+                        </div>
+                      </div>
+                    </motion.div>
+                  </div>
+                );
+              })()}
 
               {(view === "recipes" || view === "trial_formulas") && (
                 <motion.div
@@ -8187,6 +8849,140 @@ export default function App() {
                           <div className={`flex flex-col bg-[var(--surface)] custom-scrollbar overflow-y-auto p-6 lg:p-8 space-y-8 border-l border-[var(--border)] ${
                             formulationViewMode === "fullscreen" && (selectedRecipe.status === "formulacion" || selectedRecipe.isTrialFormula) ? "hidden" : "flex"
                           }`}>
+                            {/* Live Technical Balance & Food Costing Card */}
+                            {(selectedRecipe.status === "formulacion" ||
+                              selectedRecipe.status === "informacion_nutricional" ||
+                              selectedRecipe.isTrialFormula === true) && (
+                              <div className="bg-black/35 p-5 rounded-2xl border border-white/10 space-y-4">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2">
+                                    <Sliders size={14} className="text-[var(--accent)]" />
+                                    <h4 className="text-[10px] uppercase font-bold text-white/80 tracking-widest">
+                                      Balance Técnico y Costeo en Vivo
+                                    </h4>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    {formulationTechData.isIceCreamProfile && (
+                                      <span className="text-[9px] font-bold uppercase px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                                        Perfil Heladería
+                                      </span>
+                                    )}
+                                    <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-white/5 text-white/50 tabular-nums">
+                                      Costos: {formulationTechData.costedIngredientsCount}/
+                                      {formulationTechData.totalIngredientsCount} (
+                                      {formulationTechData.costCoveragePercent}%)
+                                    </span>
+                                  </div>
+                                </div>
+
+                                {/* Costing Strip */}
+                                <div className="grid grid-cols-3 gap-2.5">
+                                  <div className="p-3 rounded-xl bg-white/[0.03] border border-white/5">
+                                    <p className="text-[9px] uppercase font-bold text-white/40 flex items-center gap-1">
+                                      <DollarSign size={10} className="text-emerald-400" />
+                                      Costo / kg
+                                    </p>
+                                    <p className="text-base font-mono font-bold text-emerald-400 mt-0.5 tabular-nums">
+                                      {formulationTechData.costPerKg > 0
+                                        ? `$${formulationTechData.costPerKg.toLocaleString("es-AR", { maximumFractionDigits: 0 })}`
+                                        : "--"}
+                                    </p>
+                                  </div>
+                                  <div className="p-3 rounded-xl bg-white/[0.03] border border-white/5">
+                                    <p className="text-[9px] uppercase font-bold text-white/40">
+                                      Costo Lote ({formulationTechData.totalBatchWeight.toFixed(0)}g)
+                                    </p>
+                                    <p className="text-base font-mono font-bold text-white mt-0.5 tabular-nums">
+                                      {formulationTechData.totalBatchCost > 0
+                                        ? `$${formulationTechData.totalBatchCost.toLocaleString("es-AR", { maximumFractionDigits: 0 })}`
+                                        : "--"}
+                                    </p>
+                                  </div>
+                                  <div className="p-3 rounded-xl bg-white/[0.03] border border-white/5">
+                                    <p className="text-[9px] uppercase font-bold text-white/40">
+                                      Costo Porción ({selectedRecipe.servingSize}g)
+                                    </p>
+                                    <p className="text-base font-mono font-bold text-white/90 mt-0.5 tabular-nums">
+                                      {formulationTechData.costPerServing > 0
+                                        ? `$${formulationTechData.costPerServing.toLocaleString("es-AR", { maximumFractionDigits: 2 })}`
+                                        : "--"}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                {/* Solids / PAC / POD Grid */}
+                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                                  {[
+                                    {
+                                      label: "Sólidos Tot.",
+                                      val: `${formulationTechData.solidsPercent.toFixed(1)}%`,
+                                      sub: `Agua ${formulationTechData.waterPercent.toFixed(1)}%`,
+                                      ok:
+                                        !formulationTechData.isIceCreamProfile ||
+                                        (formulationTechData.solidsPercent >= 36 &&
+                                          formulationTechData.solidsPercent <= 42),
+                                      ref: "36–42%",
+                                    },
+                                    {
+                                      label: "Mat. Grasa",
+                                      val: `${formulationTechData.fatPercent.toFixed(1)}%`,
+                                      sub: `SNG est. ${formulationTechData.msnfPercent.toFixed(1)}%`,
+                                      ok:
+                                        !formulationTechData.isIceCreamProfile ||
+                                        (formulationTechData.fatPercent >= 5 &&
+                                          formulationTechData.fatPercent <= 11),
+                                      ref: "6–10%",
+                                    },
+                                    {
+                                      label: "Azúcares",
+                                      val: `${formulationTechData.sugarsPercent.toFixed(1)}%`,
+                                      sub: `POD ${formulationTechData.pod.toFixed(0)}`,
+                                      ok:
+                                        !formulationTechData.isIceCreamProfile ||
+                                        (formulationTechData.pod >= 150 &&
+                                          formulationTechData.pod <= 215),
+                                      ref: "POD 160–210",
+                                    },
+                                    {
+                                      label: "PAC",
+                                      val: `${formulationTechData.pac.toFixed(0)}`,
+                                      sub: "Anticongelante",
+                                      ok:
+                                        !formulationTechData.isIceCreamProfile ||
+                                        (formulationTechData.pac >= 235 &&
+                                          formulationTechData.pac <= 295),
+                                      ref: "240–290",
+                                    },
+                                  ].map((m) => (
+                                    <div
+                                      key={m.label}
+                                      className="p-3 rounded-xl bg-white/[0.02] border border-white/5 space-y-1"
+                                    >
+                                      <div className="flex items-center justify-between gap-1">
+                                        <span className="text-[9px] uppercase font-bold text-white/40">
+                                          {m.label}
+                                        </span>
+                                        {formulationTechData.isIceCreamProfile && (
+                                          <span
+                                            className={`w-1.5 h-1.5 rounded-full ${
+                                              m.ok ? "bg-emerald-400" : "bg-amber-400"
+                                            }`}
+                                            title={`Ref. Heladería: ${m.ref}`}
+                                          />
+                                        )}
+                                      </div>
+                                      <p className="text-sm font-mono font-bold text-white tabular-nums">
+                                        {m.val}
+                                      </p>
+                                      <p className="text-[9px] font-mono text-white/40 tabular-nums">
+                                        {m.sub}
+                                      </p>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
                             {/* Live Companion Panel when formulating (Step 1) */}
                             {selectedRecipe.status === "formulacion" && !selectedRecipe.isTrialFormula && (
                               <div className="space-y-6">
@@ -9321,6 +10117,7 @@ export default function App() {
                             <th className="text-center">Proteína</th>
                             <th className="text-center">Lípidos</th>
                             <th className="text-center">Glúcidos</th>
+                            <th className="text-right px-3 whitespace-nowrap">$/kg</th>
                             <th className="text-left py-4">DNI Legal (RNPA)</th>
                             <th className="text-center pr-6">Acciones</th>
                           </tr>
@@ -9329,7 +10126,7 @@ export default function App() {
                           {filteredIngredients.length === 0 && (
                             <tr>
                               <td
-                                colSpan={isMergeMode ? 10 : 9}
+                                colSpan={isMergeMode ? 11 : 10}
                                 className="py-24 text-center"
                               >
                                 <div className="flex flex-col items-center gap-4 max-w-sm mx-auto">
@@ -9363,7 +10160,7 @@ export default function App() {
                               <React.Fragment key={group}>
                                 <tr className="bg-gradient-to-r from-white/[0.03] to-transparent">
                                   <td
-                                    colSpan={isMergeMode ? 10 : 9}
+                                    colSpan={isMergeMode ? 11 : 10}
                                     className="px-8 py-4 text-[11px] uppercase font-black tracking-[0.4em] text-white/90 border-y border-white/5"
                                   >
                                     <div className="flex items-center gap-4">
@@ -9959,6 +10756,47 @@ export default function App() {
                             <FlaskConical size={16} />
                             Muestra / Piloto
                           </button>
+                        </div>
+
+                        <div className="pt-4 border-t border-white/5 space-y-3">
+                          <div className="flex items-center gap-2 text-emerald-400">
+                            <DollarSign size={14} />
+                            <span className="text-[10px] font-black uppercase tracking-[2px] text-white/60">
+                              Costeo y Balance Técnico (Opcional)
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                            {[
+                              { key: "costPerKg", label: "Costo ($/kg)", step: "1", placeholder: "Ej: 4500" },
+                              { key: "solidsPercent", label: "% Sólidos", step: "0.1", placeholder: "Auto" },
+                              { key: "pacFactor", label: "Factor PAC", step: "0.05", placeholder: "Auto" },
+                              { key: "podFactor", label: "Factor POD", step: "0.05", placeholder: "Auto" },
+                            ].map((cfg) => (
+                              <div key={cfg.key} className="space-y-1">
+                                <label className="text-[9px] uppercase font-bold text-white/40 tracking-wider block">
+                                  {cfg.label}
+                                </label>
+                                <input
+                                  type="number"
+                                  step={cfg.step}
+                                  value={(resolvingIngredient.data as any)?.[cfg.key] ?? ""}
+                                  onChange={(e) => {
+                                    const raw = e.target.value;
+                                    setResolvingIngredient({
+                                      ...resolvingIngredient,
+                                      data: {
+                                        ...resolvingIngredient.data,
+                                        [cfg.key]:
+                                          raw === "" ? undefined : Number(raw),
+                                      },
+                                    });
+                                  }}
+                                  placeholder={cfg.placeholder}
+                                  className="w-full bg-white/[0.02] border border-white/10 rounded-xl px-3 py-2 text-xs font-mono text-white outline-none focus:border-emerald-400 transition-all"
+                                />
+                              </div>
+                            ))}
+                          </div>
                         </div>
                       </section>
 

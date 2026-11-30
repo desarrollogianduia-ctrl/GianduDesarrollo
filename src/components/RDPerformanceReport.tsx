@@ -53,9 +53,17 @@ import {
   LineChart as LineChartIcon,
   ChevronDown,
   LayoutGrid,
-  Info
+  Info,
+  ShieldCheck,
+  Target
 } from 'lucide-react';
 import { DevelopmentProject, Recipe, Ingredient, ProductArea, ProjectPriority, ProjectStatus } from '../types';
+import {
+  getDevelopmentCompleteness,
+  getIterationReasonOption,
+  getSensoryDimensionAverage,
+  ITERATION_REASON_OPTIONS,
+} from '../utils/developmentHealth';
 import { 
   format, 
   differenceInDays, 
@@ -95,7 +103,7 @@ export const RDPerformanceReport: React.FC<RDPerformanceReportProps> = ({
   const [selectedPriorities, setSelectedPriorities] = useState<ProjectPriority[]>([]);
   const [selectedStatuses, setSelectedStatuses] = useState<ProjectStatus[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeTab, setActiveTab] = useState<'overview' | 'efficiency' | 'trends' | 'outliers' | 'reschedules'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'efficiency' | 'trends' | 'outliers' | 'reschedules' | 'assertiveness'>('overview');
 
   // --- Data Processing Engine ---
 
@@ -250,6 +258,100 @@ export const RDPerformanceReport: React.FC<RDPerformanceReportProps> = ({
       .filter(p => p.duration !== null && p.duration > avgDuration * 1.5)
       .sort((a, b) => (b.duration || 0) - (a.duration || 0));
 
+    // Assertiveness & Data Health metrics
+    const finishedLifecycles = filteredLifecycles.filter(
+      (p) => p.status === 'finalizado' || p.finishedAt !== null,
+    );
+    const closedOnA = finishedLifecycles.filter((p) => p.trialsCount === 1).length;
+    const closedOnB = finishedLifecycles.filter((p) => p.trialsCount === 2).length;
+    const closedOnCPlus = finishedLifecycles.filter((p) => p.trialsCount >= 3).length;
+    const firstPassYield =
+      finishedLifecycles.length > 0
+        ? (closedOnA / finishedLifecycles.length) * 100
+        : 0;
+
+    // Iteration reason breakdown (on trials that carry an iterationReason)
+    const reasonCounts: Record<string, number> = {};
+    filteredTrials.forEach((t) => {
+      if (t.iterationReason) {
+        reasonCounts[t.iterationReason] = (reasonCounts[t.iterationReason] || 0) + 1;
+      }
+    });
+    const iterationReasonsData = ITERATION_REASON_OPTIONS.map((opt) => ({
+      id: opt.id,
+      name: opt.shortLabel,
+      fullLabel: opt.label,
+      count: reasonCounts[opt.id] || 0,
+    }))
+      .filter((r) => r.count > 0)
+      .sort((a, b) => b.count - a.count);
+
+    // Completeness per field across filteredTrials
+    const trialHealthList = filteredTrials.map((t) => ({
+      dev: t,
+      health: getDevelopmentCompleteness(t, recipes),
+      sensoryAvg: getSensoryDimensionAverage(t.sensoryAnalysis),
+    }));
+    const trialCountForHealth = trialHealthList.length || 1;
+    const fieldCompleteness = [
+      {
+        label: 'Receta Vinculada',
+        count: trialHealthList.filter((x) => x.health.hasRecipe).length,
+        percent: Math.round(
+          (trialHealthList.filter((x) => x.health.hasRecipe).length / trialCountForHealth) * 100,
+        ),
+      },
+      {
+        label: 'Análisis Sensorial',
+        count: trialHealthList.filter((x) => x.health.hasSensory).length,
+        percent: Math.round(
+          (trialHealthList.filter((x) => x.health.hasSensory).length / trialCountForHealth) * 100,
+        ),
+      },
+      {
+        label: 'Notas / Dossier',
+        count: trialHealthList.filter((x) => x.health.hasDossierOrNotes).length,
+        percent: Math.round(
+          (trialHealthList.filter((x) => x.health.hasDossierOrNotes).length / trialCountForHealth) * 100,
+        ),
+      },
+      {
+        label: 'Fechas / Tareas',
+        count: trialHealthList.filter((x) => x.health.hasScheduleOrTasks).length,
+        percent: Math.round(
+          (trialHealthList.filter((x) => x.health.hasScheduleOrTasks).length / trialCountForHealth) * 100,
+        ),
+      },
+      {
+        label: 'Prueba Productiva',
+        count: trialHealthList.filter((x) => x.health.hasProdTrial).length,
+        percent: Math.round(
+          (trialHealthList.filter((x) => x.health.hasProdTrial).length / trialCountForHealth) * 100,
+        ),
+      },
+    ];
+
+    const avgHealthPercent =
+      trialHealthList.length > 0
+        ? Math.round(
+            trialHealthList.reduce((acc, x) => acc + x.health.percent, 0) /
+              trialHealthList.length,
+          )
+        : 0;
+
+    const sensoryScores = trialHealthList
+      .map((x) => x.sensoryAvg)
+      .filter((s): s is number => s !== null);
+    const avgSensoryScore =
+      sensoryScores.length > 0
+        ? sensoryScores.reduce((a, b) => a + b, 0) / sensoryScores.length
+        : null;
+
+    const incompleteRecords = trialHealthList
+      .filter((x) => x.dev.status !== 'archivado' && x.health.missingCore.length > 0)
+      .sort((a, b) => a.health.score - b.health.score)
+      .slice(0, 12);
+
     return {
       total,
       trials,
@@ -260,9 +362,20 @@ export const RDPerformanceReport: React.FC<RDPerformanceReportProps> = ({
       scatterData,
       outliers,
       avgTrials: total > 0 ? trials / total : 0,
-      conversionRate: total > 0 ? (completed / total) * 100 : 0
+      conversionRate: total > 0 ? (completed / total) * 100 : 0,
+      firstPassYield,
+      closedOnA,
+      closedOnB,
+      closedOnCPlus,
+      finishedCount: finishedLifecycles.length,
+      iterationReasonsData,
+      fieldCompleteness,
+      avgHealthPercent,
+      avgSensoryScore,
+      sensoryEvaluatedCount: sensoryScores.length,
+      incompleteRecords,
     };
-  }, [filteredLifecycles, filteredTrials, dateRange]);
+  }, [filteredLifecycles, filteredTrials, dateRange, recipes]);
 
   const COLORS = ['#FF6B81', '#4D96FF', '#6BCB77', '#FFD93D', '#9D50BB', '#F45D01', '#2EC4B6', '#E71D36'];
   const PRIORITY_COLORS = { alta: '#ef4444', media: '#f59e0b', baja: '#10b981' };
@@ -281,9 +394,10 @@ export const RDPerformanceReport: React.FC<RDPerformanceReportProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 bg-white/5 p-1.5 rounded-2xl border border-white/10">
+        <div className="flex flex-wrap items-center gap-2 bg-white/5 p-1.5 rounded-2xl border border-white/10">
           {[
             { id: 'overview', label: 'Panorama', icon: LayoutGrid },
+            { id: 'assertiveness', label: 'Asertividad', icon: Target },
             { id: 'efficiency', label: 'Eficiencia', icon: Timer },
             { id: 'trends', label: 'Tendencias', icon: LineChartIcon },
             { id: 'outliers', label: 'Atípicos', icon: AlertCircle },
@@ -721,6 +835,242 @@ export const RDPerformanceReport: React.FC<RDPerformanceReportProps> = ({
                    </div>
                 </div>
              </div>
+          </motion.div>
+        )}
+
+        {activeTab === 'assertiveness' && (
+          <motion.div
+            key="assertiveness"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12 }}
+            className="space-y-8"
+          >
+            {/* KPI Summary */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-[var(--surface)] border border-white/5 p-6 rounded-[28px] shadow-xl">
+                <div className="flex items-center justify-between mb-3">
+                  <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-400">
+                    <Target size={20} />
+                  </div>
+                  <span className="text-[10px] font-mono text-white/40">
+                    {analytics.closedOnA}/{analytics.finishedCount} cierres
+                  </span>
+                </div>
+                <h3 className="text-3xl font-light text-white font-mono tabular-nums">
+                  {Math.round(analytics.firstPassYield)}%
+                </h3>
+                <p className="text-[10px] font-bold text-white/40 uppercase tracking-widest mt-1">
+                  First-Pass Yield (Prueba A)
+                </p>
+                <p className="text-[11px] text-white/30 mt-1">
+                  B: {analytics.closedOnB} · C+: {analytics.closedOnCPlus}
+                </p>
+              </div>
+
+              <div className="bg-[var(--surface)] border border-white/5 p-6 rounded-[28px] shadow-xl">
+                <div className="flex items-center justify-between mb-3">
+                  <div className="p-2.5 rounded-xl bg-sky-500/10 text-sky-400">
+                    <ShieldCheck size={20} />
+                  </div>
+                  <span className="text-[10px] font-mono text-white/40">
+                    {filteredTrials.length} fichas
+                  </span>
+                </div>
+                <h3 className="text-3xl font-light text-white font-mono tabular-nums">
+                  {analytics.avgHealthPercent}%
+                </h3>
+                <p className="text-[10px] font-bold text-white/40 uppercase tracking-widest mt-1">
+                  Salud Promedio de Carga
+                </p>
+                <p className="text-[11px] text-white/30 mt-1">
+                  Completitud sobre 5 pilares I+D
+                </p>
+              </div>
+
+              <div className="bg-[var(--surface)] border border-white/5 p-6 rounded-[28px] shadow-xl">
+                <div className="flex items-center justify-between mb-3">
+                  <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-400">
+                    <Award size={20} />
+                  </div>
+                  <span className="text-[10px] font-mono text-white/40">
+                    {analytics.sensoryEvaluatedCount} evaluadas
+                  </span>
+                </div>
+                <h3 className="text-3xl font-light text-white font-mono tabular-nums">
+                  {analytics.avgSensoryScore !== null
+                    ? `${analytics.avgSensoryScore.toFixed(1)}/5`
+                    : '--'}
+                </h3>
+                <p className="text-[10px] font-bold text-white/40 uppercase tracking-widest mt-1">
+                  Score Sensorial Promedio
+                </p>
+                <p className="text-[11px] text-white/30 mt-1">
+                  Escala estructurada 1 a 5
+                </p>
+              </div>
+
+              <div className="bg-[var(--surface)] border border-white/5 p-6 rounded-[28px] shadow-xl">
+                <div className="flex items-center justify-between mb-3">
+                  <div className="p-2.5 rounded-xl bg-rose-500/10 text-rose-400">
+                    <AlertCircle size={20} />
+                  </div>
+                  <span className="text-[10px] font-mono text-white/40">
+                    Activos/Finalizados
+                  </span>
+                </div>
+                <h3 className="text-3xl font-light text-white font-mono tabular-nums">
+                  {analytics.incompleteRecords.length}
+                </h3>
+                <p className="text-[10px] font-bold text-white/40 uppercase tracking-widest mt-1">
+                  Fichas con Datos Pendientes
+                </p>
+                <p className="text-[11px] text-white/30 mt-1">
+                  Sin receta, sensorial o dossier
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Field Completeness */}
+              <div className="bg-[var(--surface)] border border-white/5 rounded-[32px] p-8 shadow-2xl space-y-6">
+                <div className="space-y-1">
+                  <h3 className="text-xl font-bold text-white flex items-center gap-2">
+                    <ShieldCheck size={18} className="text-sky-400" /> Completitud de Carga por Campo
+                  </h3>
+                  <p className="text-xs text-white/35">
+                    Porcentaje de desarrollos que tienen cada módulo documentado en el periodo
+                  </p>
+                </div>
+                <div className="space-y-4">
+                  {analytics.fieldCompleteness.map((field) => (
+                    <div key={field.label} className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-white/80 font-medium">{field.label}</span>
+                        <span className="font-mono font-bold text-white tabular-nums">
+                          {field.percent}%{' '}
+                          <span className="text-white/35 font-normal">
+                            ({field.count}/{filteredTrials.length})
+                          </span>
+                        </span>
+                      </div>
+                      <div className="w-full h-2 bg-black/40 rounded-full overflow-hidden border border-white/5">
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ${
+                            field.percent >= 75
+                              ? 'bg-emerald-500'
+                              : field.percent >= 45
+                                ? 'bg-amber-500'
+                                : 'bg-rose-500'
+                          }`}
+                          style={{ width: `${field.percent}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Iteration Reasons Pareto */}
+              <div className="bg-[var(--surface)] border border-white/5 rounded-[32px] p-8 shadow-2xl space-y-6">
+                <div className="space-y-1">
+                  <h3 className="text-xl font-bold text-white flex items-center gap-2">
+                    <FlaskConical size={18} className="text-amber-400" /> Motivos de Iteración (Versiones B, C...)
+                  </h3>
+                  <p className="text-xs text-white/35">
+                    Causas principales que originan nuevas versiones de prueba
+                  </p>
+                </div>
+                {analytics.iterationReasonsData.length === 0 ? (
+                  <div className="py-16 text-center text-xs text-white/30 border border-dashed border-white/10 rounded-2xl">
+                    Aún no hay versiones B/C con motivo tipificado registrado en este periodo.
+                  </div>
+                ) : (
+                  <div className="h-[260px]">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart
+                        data={analytics.iterationReasonsData}
+                        layout="vertical"
+                        margin={{ left: 20, right: 20 }}
+                      >
+                        <XAxis type="number" allowDecimals={false} hide />
+                        <YAxis
+                          type="category"
+                          dataKey="name"
+                          width={120}
+                          axisLine={false}
+                          tickLine={false}
+                          tick={{ fill: 'rgba(255,255,255,0.75)', fontSize: 11, fontWeight: 600 }}
+                        />
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: '#1a1a1a',
+                            border: 'none',
+                            borderRadius: '12px',
+                          }}
+                        />
+                        <Bar
+                          dataKey="count"
+                          name="Iteraciones"
+                          radius={[0, 8, 8, 0]}
+                          barSize={18}
+                        >
+                          {analytics.iterationReasonsData.map((_, idx) => (
+                            <Cell key={idx} fill={COLORS[idx % COLORS.length]} />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Incomplete Records Action List */}
+            <div className="bg-[var(--surface)] border border-white/5 rounded-[32px] p-8 shadow-2xl space-y-4">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <h3 className="text-lg font-bold text-white">
+                    Auditoría de Fichas Incompletas
+                  </h3>
+                  <p className="text-xs text-white/35">
+                    Registros activos o finalizados a los que les falta documentación clave
+                  </p>
+                </div>
+                <span className="font-mono text-xs text-white/40">
+                  Mostrando hasta 12 prioridades
+                </span>
+              </div>
+              {analytics.incompleteRecords.length === 0 ? (
+                <div className="py-8 text-center text-xs text-emerald-400 bg-emerald-500/5 border border-emerald-500/20 rounded-2xl">
+                  ¡Excelente! Todas las fichas activas o cerradas del periodo tienen completos sus pilares principales.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                  {analytics.incompleteRecords.map(({ dev, health }) => (
+                    <div
+                      key={dev.id}
+                      className="p-4 rounded-2xl bg-black/30 border border-white/10 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[10px] font-bold text-[var(--accent)]">
+                          {dev.code}
+                        </span>
+                        <span className="font-mono text-[10px] font-bold text-amber-400">
+                          Salud {health.percent}%
+                        </span>
+                      </div>
+                      <p className="text-sm font-semibold text-white truncate">
+                        {dev.productName}
+                      </p>
+                      <p className="text-[11px] text-white/50">
+                        Falta: {health.missingCore.join(' · ')}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </motion.div>
         )}
       </AnimatePresence>

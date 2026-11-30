@@ -9,6 +9,10 @@ import {
   ProjectStatus,
   Recipe,
 } from '../types';
+import {
+  getIterationReasonOption,
+  getSensoryDimensionAverage,
+} from './developmentHealth';
 
 export const DEVELOPMENT_TYPE_OPTIONS: {
   id: DevelopmentCategoryType;
@@ -721,7 +725,9 @@ export function generateDevelopmentPdf(
     y += 11;
 
     // Dates / timing compact bar
+    const reasonOpt = getIterationReasonOption(entry.trial.iterationReason);
     const timingLine = [
+      reasonOpt ? `Motivo iteración: ${reasonOpt.shortLabel}` : null,
       `Realización: ${entry.executionDateStr}`,
       `Testeo: ${entry.testingDateStr}`,
       `Cierre: ${entry.finishedDateStr}`,
@@ -764,12 +770,38 @@ export function generateDevelopmentPdf(
       y += 5;
     }
 
-    // Sensory Analysis
+    // Sensory Analysis & Lab Metrics
     const sa = entry.trial.sensoryAnalysis;
+    const sensoryAvg = getSensoryDimensionAverage(sa);
     const hasSensory =
-      sa && (sa.temperature || sa.texture || sa.flavor || sa.hardness || sa.decoration);
+      sa &&
+      (sa.temperature ||
+        sa.texture ||
+        sa.flavor ||
+        sa.hardness ||
+        sa.decoration ||
+        sensoryAvg !== null ||
+        sa.brix !== undefined ||
+        sa.ph !== undefined ||
+        sa.overrunPercent !== undefined ||
+        sa.shelfLifeDays !== undefined);
     if (options.includeSensory && hasSensory && sa) {
       ensureSpace(18);
+      const fmtAttr = (txt?: string, score?: number) => {
+        const parts: string[] = [];
+        if (score) parts.push(`[${score}/5]`);
+        if (txt) parts.push(txt);
+        return parts.length > 0 ? parts.join(' ') : '-';
+      };
+      const labParts = [
+        sensoryAvg !== null ? `Promedio: ${sensoryAvg.toFixed(1)}/5` : null,
+        sa.sensoryStatus ? `Veredicto: ${sa.sensoryStatus.toUpperCase()}` : null,
+        sa.brix !== undefined ? `Brix: ${sa.brix}` : null,
+        sa.ph !== undefined ? `pH: ${sa.ph}` : null,
+        sa.overrunPercent !== undefined ? `Overrun: ${sa.overrunPercent}%` : null,
+        sa.shelfLifeDays !== undefined ? `Vida útil: ${sa.shelfLifeDays} d` : null,
+      ].filter(Boolean);
+
       autoTable(doc, {
         startY: y,
         margin: { left: margin, right: margin },
@@ -792,12 +824,15 @@ export function generateDevelopmentPdf(
         head: [['Temperatura', 'Textura', 'Sabor', 'Dureza', 'Decoración']],
         body: [
           [
-            pdfSafe(sa.temperature || '-'),
-            pdfSafe(sa.texture || '-'),
-            pdfSafe(sa.flavor || '-'),
-            pdfSafe(sa.hardness || '-'),
-            pdfSafe(sa.decoration || '-'),
+            pdfSafe(fmtAttr(sa.temperature, sa.temperatureScore)),
+            pdfSafe(fmtAttr(sa.texture, sa.textureScore)),
+            pdfSafe(fmtAttr(sa.flavor, sa.flavorScore)),
+            pdfSafe(fmtAttr(sa.hardness, sa.hardnessScore)),
+            pdfSafe(fmtAttr(sa.decoration, sa.decorationScore)),
           ],
+          ...(labParts.length > 0
+            ? [[{ content: pdfSafe(labParts.join('   ·   ')), colSpan: 5, styles: { fillColor: TINT, fontStyle: 'bold' as const, fontSize: 7.3 } }]]
+            : []),
         ],
       });
       y = (doc as any).lastAutoTable.finalY + 4;
