@@ -20,7 +20,9 @@
         "costPerKg": { "type": "number" },
         "solidsPercent": { "type": "number" },
         "pacFactor": { "type": "number" },
-        "podFactor": { "type": "number" }
+        "podFactor": { "type": "number" },
+        "snglPercent": { "type": "number" },
+        "lactosePercent": { "type": "number" }
       },
       "required": ["name", "category", "energy", "carbs", "proteins", "totalFats", "sodium"]
     },
@@ -32,6 +34,8 @@
         "name": { "type": "string" },
         "type": { "type": "string", "enum": ["base", "semielaborado", "final"] },
         "category": { "type": "string" },
+        "balanceProfile": { "type": "string" },
+        "balanceScaleGrams": { "type": "number" },
         "ingredients": {
           "type": "array",
           "items": {

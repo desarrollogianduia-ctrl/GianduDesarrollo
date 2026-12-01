@@ -191,16 +191,20 @@ const GUIDE_SECTIONS: GuideSection[] = [
 
 const GLOSSARY_ITEMS = [
   {
-    term: 'PAC (Poder Anticongelante)',
-    desc: 'Capacidad de los azúcares, sales y alcoholes de bajar el punto de congelación respecto a la sacarosa (1,0). Dextrosa ≈ 1,9; Glucosa DE42 ≈ 0,8. En helados artesanales suele buscarse entre 24 y 30.',
+    term: 'P.A.C. y P.A.C. Assoluto',
+    desc: 'P.A.C. (% mezcla) mide el poder anticongelante total (Artesanal 23–28; Helado Soft 17–22). P.A.C. Assoluto = (PAC / Agua × 100) mide la concentración anticongelante en el agua libre (Artesanal 37–44; Soft 25–33).',
   },
   {
-    term: 'POD (Poder Edulcorante)',
-    desc: 'Dulzor relativo respecto a la sacarosa (1,0). Dextrosa ≈ 0,7; Fructosa ≈ 1,7; Azúcar invertido ≈ 1,3. Banda típica en heladería: 16 a 22.',
+    term: 'PO.D. (Poder Edulcorante)',
+    desc: 'Dulzor relativo respecto a la sacarosa (1,00). Dextrosa monohidrato ≈ 0,74; Glucosa 38DE ≈ 0,27; Lactosa ≈ 0,16. Banda típica: Artesanal 15–20 | Soft 13–17,5.',
   },
   {
-    term: 'SNG (Sólidos No Grasos Lácteos)',
-    desc: 'Proteínas lácteas, lactosa y minerales de leches y cremas (sin contar grasa ni agua). Aportan cuerpo y retención de agua; en helados conviene mantener entre 8% y 12% para evitar arenosidad por lactosa.',
+    term: 'SNGL y Lactosa s/ Agua',
+    desc: 'SNGL (Sólidos No Grasos Lácteos) aporta cuerpo y proteínas. La Lactosa sobre Agua (Lactosa / Agua × 100) debe mantenerse debajo de 11,0% para evitar cristalización (arenosidad).',
+  },
+  {
+    term: 'Perfiles de Balance (Artesanal vs Soft)',
+    desc: 'En el panel de Balance podés alternar entre Artesanal (-12/-14°C), Helado Soft (-6/-8°C), Sorbete, Paletas y Base Blanca para validar cada fórmula contra su rango objetivo.',
   },
   {
     term: 'First-Pass Yield (Éxito en Prueba A)',
@@ -209,10 +213,6 @@ const GLOSSARY_ITEMS = [
   {
     term: 'Salud de Ficha (0–5)',
     desc: 'Índice de integridad documental del proyecto: Receta + Sensorial + Notas/Dossier + Fechas/Tareas + Prueba Productiva.',
-  },
-  {
-    term: 'Rendimiento Final vs Masa Bruta',
-    desc: 'Masa Bruta es la suma de gramos ingresados; Rendimiento Final descuenta evaporación/mermas de cocción o contempla expansión, y es la base real para calcular nutrición por 100g y costo/kg.',
   },
 ];
 

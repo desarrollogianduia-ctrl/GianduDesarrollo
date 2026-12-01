@@ -112,6 +112,7 @@ import { TaskAgendaView } from "./components/TaskAgendaView";
 import { DevelopmentReportModal } from "./components/DevelopmentReportModal";
 import { TrialComparisonModal } from "./components/TrialComparisonModal";
 import { SystemGuideView } from "./components/SystemGuideView";
+import { MasterBalancePanel } from "./components/MasterBalancePanel";
 import {
   DEVELOPMENT_TYPE_OPTIONS,
   DossierDraft,
@@ -2050,6 +2051,7 @@ export default function App() {
       // Check for existing ingredient with same name and brand to avoid duplicates
       const existing = ingredients.find(
         (i) =>
+          i.id !== newIngData.id &&
           i.name.toLowerCase() === (newIngData.name || "").toLowerCase() &&
           (i.brand || "").toLowerCase() ===
             (newIngData.brand || "").toLowerCase(),
@@ -8849,138 +8851,15 @@ export default function App() {
                           <div className={`flex flex-col bg-[var(--surface)] custom-scrollbar overflow-y-auto p-6 lg:p-8 space-y-8 border-l border-[var(--border)] ${
                             formulationViewMode === "fullscreen" && (selectedRecipe.status === "formulacion" || selectedRecipe.isTrialFormula) ? "hidden" : "flex"
                           }`}>
-                            {/* Live Technical Balance & Food Costing Card */}
+                            {/* Live Master Technical Balance & Food Costing Card */}
                             {(selectedRecipe.status === "formulacion" ||
                               selectedRecipe.status === "informacion_nutricional" ||
                               selectedRecipe.isTrialFormula === true) && (
-                              <div className="bg-black/35 p-5 rounded-2xl border border-white/10 space-y-4">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <div className="flex items-center gap-2">
-                                    <Sliders size={14} className="text-[var(--accent)]" />
-                                    <h4 className="text-[10px] uppercase font-bold text-white/80 tracking-widest">
-                                      Balance Técnico y Costeo en Vivo
-                                    </h4>
-                                  </div>
-                                  <div className="flex items-center gap-2">
-                                    {formulationTechData.isIceCreamProfile && (
-                                      <span className="text-[9px] font-bold uppercase px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">
-                                        Perfil Heladería
-                                      </span>
-                                    )}
-                                    <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-white/5 text-white/50 tabular-nums">
-                                      Costos: {formulationTechData.costedIngredientsCount}/
-                                      {formulationTechData.totalIngredientsCount} (
-                                      {formulationTechData.costCoveragePercent}%)
-                                    </span>
-                                  </div>
-                                </div>
-
-                                {/* Costing Strip */}
-                                <div className="grid grid-cols-3 gap-2.5">
-                                  <div className="p-3 rounded-xl bg-white/[0.03] border border-white/5">
-                                    <p className="text-[9px] uppercase font-bold text-white/40 flex items-center gap-1">
-                                      <DollarSign size={10} className="text-emerald-400" />
-                                      Costo / kg
-                                    </p>
-                                    <p className="text-base font-mono font-bold text-emerald-400 mt-0.5 tabular-nums">
-                                      {formulationTechData.costPerKg > 0
-                                        ? `$${formulationTechData.costPerKg.toLocaleString("es-AR", { maximumFractionDigits: 0 })}`
-                                        : "--"}
-                                    </p>
-                                  </div>
-                                  <div className="p-3 rounded-xl bg-white/[0.03] border border-white/5">
-                                    <p className="text-[9px] uppercase font-bold text-white/40">
-                                      Costo Lote ({formulationTechData.totalBatchWeight.toFixed(0)}g)
-                                    </p>
-                                    <p className="text-base font-mono font-bold text-white mt-0.5 tabular-nums">
-                                      {formulationTechData.totalBatchCost > 0
-                                        ? `$${formulationTechData.totalBatchCost.toLocaleString("es-AR", { maximumFractionDigits: 0 })}`
-                                        : "--"}
-                                    </p>
-                                  </div>
-                                  <div className="p-3 rounded-xl bg-white/[0.03] border border-white/5">
-                                    <p className="text-[9px] uppercase font-bold text-white/40">
-                                      Costo Porción ({selectedRecipe.servingSize}g)
-                                    </p>
-                                    <p className="text-base font-mono font-bold text-white/90 mt-0.5 tabular-nums">
-                                      {formulationTechData.costPerServing > 0
-                                        ? `$${formulationTechData.costPerServing.toLocaleString("es-AR", { maximumFractionDigits: 2 })}`
-                                        : "--"}
-                                    </p>
-                                  </div>
-                                </div>
-
-                                {/* Solids / PAC / POD Grid */}
-                                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                                  {[
-                                    {
-                                      label: "Sólidos Tot.",
-                                      val: `${formulationTechData.solidsPercent.toFixed(1)}%`,
-                                      sub: `Agua ${formulationTechData.waterPercent.toFixed(1)}%`,
-                                      ok:
-                                        !formulationTechData.isIceCreamProfile ||
-                                        (formulationTechData.solidsPercent >= 36 &&
-                                          formulationTechData.solidsPercent <= 42),
-                                      ref: "36–42%",
-                                    },
-                                    {
-                                      label: "Mat. Grasa",
-                                      val: `${formulationTechData.fatPercent.toFixed(1)}%`,
-                                      sub: `SNG est. ${formulationTechData.msnfPercent.toFixed(1)}%`,
-                                      ok:
-                                        !formulationTechData.isIceCreamProfile ||
-                                        (formulationTechData.fatPercent >= 5 &&
-                                          formulationTechData.fatPercent <= 11),
-                                      ref: "6–10%",
-                                    },
-                                    {
-                                      label: "Azúcares",
-                                      val: `${formulationTechData.sugarsPercent.toFixed(1)}%`,
-                                      sub: `POD ${formulationTechData.pod.toFixed(0)}`,
-                                      ok:
-                                        !formulationTechData.isIceCreamProfile ||
-                                        (formulationTechData.pod >= 150 &&
-                                          formulationTechData.pod <= 215),
-                                      ref: "POD 160–210",
-                                    },
-                                    {
-                                      label: "PAC",
-                                      val: `${formulationTechData.pac.toFixed(0)}`,
-                                      sub: "Anticongelante",
-                                      ok:
-                                        !formulationTechData.isIceCreamProfile ||
-                                        (formulationTechData.pac >= 235 &&
-                                          formulationTechData.pac <= 295),
-                                      ref: "240–290",
-                                    },
-                                  ].map((m) => (
-                                    <div
-                                      key={m.label}
-                                      className="p-3 rounded-xl bg-white/[0.02] border border-white/5 space-y-1"
-                                    >
-                                      <div className="flex items-center justify-between gap-1">
-                                        <span className="text-[9px] uppercase font-bold text-white/40">
-                                          {m.label}
-                                        </span>
-                                        {formulationTechData.isIceCreamProfile && (
-                                          <span
-                                            className={`w-1.5 h-1.5 rounded-full ${
-                                              m.ok ? "bg-emerald-400" : "bg-amber-400"
-                                            }`}
-                                            title={`Ref. Heladería: ${m.ref}`}
-                                          />
-                                        )}
-                                      </div>
-                                      <p className="text-sm font-mono font-bold text-white tabular-nums">
-                                        {m.val}
-                                      </p>
-                                      <p className="text-[9px] font-mono text-white/40 tabular-nums">
-                                        {m.sub}
-                                      </p>
-                                    </div>
-                                  ))}
-                                </div>
-                              </div>
+                              <MasterBalancePanel
+                                recipe={selectedRecipe}
+                                tech={formulationTechData}
+                                onUpdateRecipe={handleUpdateRecipe}
+                              />
                             )}
 
                             {/* Live Companion Panel when formulating (Step 1) */}
@@ -10765,10 +10644,12 @@ export default function App() {
                               Costeo y Balance Técnico (Opcional)
                             </span>
                           </div>
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                             {[
                               { key: "costPerKg", label: "Costo ($/kg)", step: "1", placeholder: "Ej: 4500" },
                               { key: "solidsPercent", label: "% Sólidos", step: "0.1", placeholder: "Auto" },
+                              { key: "snglPercent", label: "% SNGL", step: "0.1", placeholder: "Auto" },
+                              { key: "lactosePercent", label: "% Lactosa", step: "0.1", placeholder: "Auto" },
                               { key: "pacFactor", label: "Factor PAC", step: "0.05", placeholder: "Auto" },
                               { key: "podFactor", label: "Factor POD", step: "0.05", placeholder: "Auto" },
                             ].map((cfg) => (

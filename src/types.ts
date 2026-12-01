@@ -31,6 +31,14 @@ export interface AllergenEntry {
   type: AllergenType;
 }
 
+export type IceCreamBalanceProfileId =
+  | 'artesanal_leche'
+  | 'soft'
+  | 'sorbete_agua'
+  | 'paletas'
+  | 'base_blanca'
+  | 'pasteleria_otro';
+
 export interface Ingredient extends NutrientValues {
   id: string;
   name: string;
@@ -55,6 +63,8 @@ export interface Ingredient extends NutrientValues {
   solidsPercent?: number; // % de sólidos totales (0-100)
   pacFactor?: number; // Poder Anticongelante relativo a sacarosa (1.00)
   podFactor?: number; // Poder Edulcorante relativo a sacarosa (1.00)
+  snglPercent?: number; // % Sólidos No Grasos Lácteos (0-100)
+  lactosePercent?: number; // % Lactosa por 100g (0-100)
 }
 
 export interface RecipeIngredient {
@@ -69,6 +79,8 @@ export interface Recipe {
   name: string;
   type: RecipeType;
   category?: RecipeCategory;
+  balanceProfile?: IceCreamBalanceProfileId;
+  balanceScaleGrams?: number;
   ingredients: RecipeIngredient[];
   servingSize: number; // grams or ml
   servingMeasure?: string; // e.g. "1 pote", "2 bochas"
